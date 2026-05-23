@@ -1,0 +1,1586 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>2D Minecraft</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body {
+    background: #1a1a2e;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    height: 100vh;
+    font-family: 'Courier New', monospace;
+    overflow: hidden;
+    user-select: none;
+  }
+  canvas { border: 2px solid #333; image-rendering: pixelated; cursor: crosshair; }
+  #info { color: #888; margin-top: 8px; font-size: 12px; text-align: center; }
+</style>
+</head>
+<body>
+<canvas id="game"></canvas>
+<div id="info">
+  WASD: Move &amp; Jump | Left Click: Break | Right Click: Place | 1-9: Hotbar | C: Crafting | Scroll: Select | Walk into the purple portal to enter the Nether
+</div>
+
+<script>
+const canvas = document.getElementById('game');
+const ctx = canvas.getContext('2d');
+
+const TILE = 32;
+const WORLD_W = 128;
+const WORLD_H = 64;
+const VIEW_W = 800;
+const VIEW_H = 512;
+canvas.width = VIEW_W;
+canvas.height = VIEW_H;
+
+// ===== BLOCK TYPES =====
+const AIR = 0, DIRT = 1, GRASS = 2, STONE = 3, WOOD = 4, LEAVES = 5, SAND = 6, WATER = 7;
+const COAL_ORE = 8, IRON_ORE = 9, GOLD_ORE = 10, DIAMOND_ORE = 11;
+// --- Nether dimension ---
+const NETHERRACK = 12, LAVA = 13, GLOWSTONE = 14, OBSIDIAN = 15, NETHER_PORTAL = 16, SOUL_SAND = 17;
+
+// ===== ITEM TYPES (non-block, 100+) =====
+const STICK = 100, COAL_ITEM = 101, IRON_INGOT = 102, GOLD_INGOT = 103, DIAMOND_ITEM = 104;
+const WOOD_PICK = 105, STONE_PICK = 106, IRON_PICK = 107, DIAMOND_PICK = 108;
+const WOOD_SWORD = 109, STONE_SWORD = 110, IRON_SWORD = 111, DIAMOND_SWORD = 112;
+const DIAMOND_HELMET = 113, DIAMOND_CHEST = 114, DIAMOND_LEGS = 115, DIAMOND_BOOTS = 116;
+
+// ===== BLOCK INFO =====
+const BLOCK_INFO = {
+  [AIR]:         { name:'Air',         color:null,      hardness:0 },
+  [DIRT]:        { name:'Dirt',        color:'#8B5E3C', hardness:0.5,  drop:DIRT },
+  [GRASS]:       { name:'Grass',       color:'#4A8C2A', hardness:0.6,  drop:DIRT },
+  [STONE]:       { name:'Stone',       color:'#808080', hardness:1.5,  drop:STONE,       minTier:1, pickaxe:true },
+  [WOOD]:        { name:'Wood',        color:'#6B4226', hardness:1.0,  drop:WOOD },
+  [LEAVES]:      { name:'Leaves',      color:'#2D6B1E', hardness:0.2,  drop:null },
+  [SAND]:        { name:'Sand',        color:'#D4BC6A', hardness:0.4,  drop:SAND },
+  [WATER]:       { name:'Water',       color:'#3366AA', hardness:0 },
+  [COAL_ORE]:    { name:'Coal Ore',    color:'#606060', hardness:1.8,  drop:COAL_ITEM,    minTier:1, pickaxe:true },
+  [IRON_ORE]:    { name:'Iron Ore',    color:'#807060', hardness:2.2,  drop:IRON_INGOT,   minTier:2, pickaxe:true },
+  [GOLD_ORE]:    { name:'Gold Ore',    color:'#808040', hardness:2.8,  drop:GOLD_INGOT,   minTier:3, pickaxe:true },
+  [DIAMOND_ORE]: { name:'Diamond Ore', color:'#608080', hardness:3.5,  drop:DIAMOND_ITEM, minTier:3, pickaxe:true },
+  // Nether
+  [NETHERRACK]:    { name:'Netherrack',    color:'#732121', hardness:0.4,  drop:NETHERRACK },
+  [LAVA]:          { name:'Lava',          color:'#E04510', hardness:0 },
+  [GLOWSTONE]:     { name:'Glowstone',     color:'#FFD940', hardness:0.3,  drop:GLOWSTONE },
+  [OBSIDIAN]:      { name:'Obsidian',      color:'#16082A', hardness:10,   drop:OBSIDIAN, minTier:3, pickaxe:true },
+  [NETHER_PORTAL]: { name:'Nether Portal', color:'#7A1FA0', hardness:0 },
+  [SOUL_SAND]:     { name:'Soul Sand',     color:'#5A3E28', hardness:0.5,  drop:SOUL_SAND },
+};
+
+// ===== ITEM INFO =====
+const ITEM_INFO = {
+  [STICK]:          { name:'Stick',              color:'#8B6914', icon:'stick' },
+  [COAL_ITEM]:      { name:'Coal',               color:'#333',    icon:'lump' },
+  [IRON_INGOT]:     { name:'Iron Ingot',         color:'#C8C8C8', icon:'ingot' },
+  [GOLD_INGOT]:     { name:'Gold Ingot',         color:'#FFD700', icon:'ingot' },
+  [DIAMOND_ITEM]:   { name:'Diamond',            color:'#5CE6E6', icon:'gem' },
+  [WOOD_PICK]:      { name:'Wood Pickaxe',       color:'#8B6914', icon:'pickaxe', toolType:'pickaxe', toolTier:1, speed:2 },
+  [STONE_PICK]:     { name:'Stone Pickaxe',      color:'#808080', icon:'pickaxe', toolType:'pickaxe', toolTier:2, speed:4 },
+  [IRON_PICK]:      { name:'Iron Pickaxe',       color:'#C8C8C8', icon:'pickaxe', toolType:'pickaxe', toolTier:3, speed:6 },
+  [DIAMOND_PICK]:   { name:'Diamond Pickaxe',    color:'#5CE6E6', icon:'pickaxe', toolType:'pickaxe', toolTier:4, speed:8 },
+  [WOOD_SWORD]:     { name:'Wood Sword',         color:'#8B6914', icon:'sword', toolType:'sword' },
+  [STONE_SWORD]:    { name:'Stone Sword',        color:'#808080', icon:'sword', toolType:'sword' },
+  [IRON_SWORD]:     { name:'Iron Sword',         color:'#C8C8C8', icon:'sword', toolType:'sword' },
+  [DIAMOND_SWORD]:  { name:'Diamond Sword',      color:'#5CE6E6', icon:'sword', toolType:'sword' },
+  [DIAMOND_HELMET]: { name:'Diamond Helmet',     color:'#5CE6E6', icon:'helmet',  armorSlot:'helmet' },
+  [DIAMOND_CHEST]:  { name:'Diamond Chestplate', color:'#5CE6E6', icon:'chest',   armorSlot:'chest' },
+  [DIAMOND_LEGS]:   { name:'Diamond Leggings',   color:'#5CE6E6', icon:'legs',    armorSlot:'legs' },
+  [DIAMOND_BOOTS]:  { name:'Diamond Boots',      color:'#5CE6E6', icon:'boots',   armorSlot:'boots' },
+};
+
+function getItemName(id) {
+  if (id <= 20) return BLOCK_INFO[id]?.name || '?';
+  return ITEM_INFO[id]?.name || '?';
+}
+
+// ===== CRAFTING RECIPES =====
+const recipes = [
+  { output:{id:STICK,count:4},          inputs:[{id:WOOD,count:2}] },
+  { output:{id:WOOD_PICK,count:1},      inputs:[{id:WOOD,count:3},{id:STICK,count:2}] },
+  { output:{id:STONE_PICK,count:1},     inputs:[{id:STONE,count:3},{id:STICK,count:2}] },
+  { output:{id:IRON_PICK,count:1},      inputs:[{id:IRON_INGOT,count:3},{id:STICK,count:2}] },
+  { output:{id:DIAMOND_PICK,count:1},   inputs:[{id:DIAMOND_ITEM,count:3},{id:STICK,count:2}] },
+  { output:{id:WOOD_SWORD,count:1},     inputs:[{id:WOOD,count:2},{id:STICK,count:1}] },
+  { output:{id:STONE_SWORD,count:1},    inputs:[{id:STONE,count:2},{id:STICK,count:1}] },
+  { output:{id:IRON_SWORD,count:1},     inputs:[{id:IRON_INGOT,count:2},{id:STICK,count:1}] },
+  { output:{id:DIAMOND_SWORD,count:1},  inputs:[{id:DIAMOND_ITEM,count:2},{id:STICK,count:1}] },
+  { output:{id:DIAMOND_HELMET,count:1}, inputs:[{id:DIAMOND_ITEM,count:5}] },
+  { output:{id:DIAMOND_CHEST,count:1},  inputs:[{id:DIAMOND_ITEM,count:8}] },
+  { output:{id:DIAMOND_LEGS,count:1},   inputs:[{id:DIAMOND_ITEM,count:7}] },
+  { output:{id:DIAMOND_BOOTS,count:1},  inputs:[{id:DIAMOND_ITEM,count:4}] },
+];
+
+// ===== WORLD (dimension-aware) =====
+const overworldData = [];
+const netherData = [];
+for (let x = 0; x < WORLD_W; x++) {
+  overworldData[x] = new Uint8Array(WORLD_H);
+  netherData[x]    = new Uint8Array(WORLD_H);
+}
+let world = overworldData;             // current active world
+let dimension = 'overworld';           // 'overworld' or 'nether'
+const savedPos = { overworld: null, nether: null };  // remember where we were
+const portalSite = { overworld: null, nether: null }; // {x, y} of portal base (left obsidian on ground)
+
+// Noise
+const SEED = Math.random() * 65536 | 0;
+function noise1D(x) {
+  let n = (SEED + x * 374761393) | 0;
+  n = (n ^ (n >> 13)) * 1274126177;
+  return (n ^ (n >> 16) & 0x7fffffff) / 0x7fffffff;
+}
+function lerp(a, b, t) { return a + (b - a) * t; }
+function fade(t) { return t * t * t * (t * (t * 6 - 15) + 10); }
+function smoothNoise(x) {
+  const ix = Math.floor(x), fx = x - ix;
+  return lerp(noise1D(ix), noise1D(ix + 1), fade(fx));
+}
+function fbmNoise(x, oct) {
+  let v = 0, a = 1, f = 1, m = 0;
+  for (let i = 0; i < oct; i++) { v += smoothNoise(x * f) * a; m += a; a *= 0.5; f *= 2; }
+  return v / m;
+}
+
+function generateOreVein(ore, cx, cy, size) {
+  for (let i = 0; i < size; i++) {
+    const ox = cx + Math.floor(Math.random() * 3) - 1;
+    const oy = cy + Math.floor(Math.random() * 3) - 1;
+    if (ox >= 0 && ox < WORLD_W && oy >= 0 && oy < WORLD_H && world[ox][oy] === STONE) {
+      world[ox][oy] = ore;
+    }
+    cx = ox; cy = oy;
+  }
+}
+
+function generateWorld() {
+  // Terrain
+  for (let x = 0; x < WORLD_W; x++) {
+    const height = Math.floor(fbmNoise(x * 0.05, 4) * 16 + 28);
+    for (let y = 0; y < WORLD_H; y++) {
+      if (y > height + 4) world[x][y] = STONE;
+      else if (y > height) world[x][y] = DIRT;
+      else if (y === height) world[x][y] = GRASS;
+      else world[x][y] = AIR;
+    }
+    if (height > 38) {
+      world[x][height] = SAND;
+      if (height > 39) world[x][height - 1] = AIR;
+    }
+  }
+  // Trees
+  for (let x = 3; x < WORLD_W - 3; x += Math.floor(Math.random() * 8) + 5) {
+    let ground = -1;
+    for (let y = 0; y < WORLD_H; y++) { if (world[x][y] === GRASS) { ground = y; break; } }
+    if (ground < 5) continue;
+    const treeH = Math.floor(Math.random() * 3) + 4;
+    for (let ty = 1; ty <= treeH; ty++) if (ground - ty >= 0) world[x][ground - ty] = WOOD;
+    for (let lx = -2; lx <= 2; lx++) for (let ly = -2; ly <= 0; ly++) {
+      const wx = x + lx, wy = ground - treeH + ly;
+      if (wx >= 0 && wx < WORLD_W && wy >= 0 && wy < WORLD_H && world[wx][wy] === AIR && (Math.abs(lx) + Math.abs(ly)) < 4)
+        world[wx][wy] = LEAVES;
+    }
+  }
+  // Caves
+  for (let i = 0; i < 60; i++) {
+    let cx = Math.floor(Math.random() * WORLD_W), cy = Math.floor(Math.random() * 20) + 35;
+    const len = Math.floor(Math.random() * 15) + 5;
+    for (let j = 0; j < len; j++) {
+      const r = Math.floor(Math.random() * 3) + 1;
+      for (let dx = -r; dx <= r; dx++) for (let dy = -r; dy <= r; dy++) {
+        if (dx * dx + dy * dy <= r * r) {
+          const wx = cx + dx, wy = cy + dy;
+          if (wx >= 0 && wx < WORLD_W && wy >= 0 && wy < WORLD_H && world[wx][wy] !== GRASS)
+            world[wx][wy] = AIR;
+        }
+      }
+      cx += Math.floor(Math.random() * 3) - 1;
+      cy += Math.floor(Math.random() * 3) - 1;
+    }
+  }
+  // Ores
+  for (let i = 0; i < 120; i++) generateOreVein(COAL_ORE, Math.floor(Math.random()*WORLD_W), 33+Math.floor(Math.random()*28), 3+Math.floor(Math.random()*5));
+  for (let i = 0; i < 80; i++)  generateOreVein(IRON_ORE, Math.floor(Math.random()*WORLD_W), 38+Math.floor(Math.random()*24), 2+Math.floor(Math.random()*4));
+  for (let i = 0; i < 40; i++)  generateOreVein(GOLD_ORE, Math.floor(Math.random()*WORLD_W), 45+Math.floor(Math.random()*17), 2+Math.floor(Math.random()*3));
+  for (let i = 0; i < 20; i++)  generateOreVein(DIAMOND_ORE, Math.floor(Math.random()*WORLD_W), 52+Math.floor(Math.random()*10), 1+Math.floor(Math.random()*3));
+}
+
+// ===== NETHER GENERATION =====
+// Hellish landscape: netherrack hills, lava lakes, glowstone ceiling, bedrock floor/ceiling.
+function generateNether() {
+  const w = netherData;
+  for (let x = 0; x < WORLD_W; x++) {
+    // Surface height: noisy hills near the middle
+    const surfaceY = Math.floor(fbmNoise(x * 0.07 + 1000, 3) * 10 + 38);
+    const ceilY    = Math.floor(fbmNoise(x * 0.08 + 2000, 3) * 6 + 8);
+    for (let y = 0; y < WORLD_H; y++) {
+      if (y < ceilY)         w[x][y] = NETHERRACK;     // hanging ceiling
+      else if (y < surfaceY) w[x][y] = AIR;            // open cavern
+      else                   w[x][y] = NETHERRACK;     // solid floor mass
+    }
+    // Stone-floor + bedrock-style cap at bottom (use obsidian as "bedrock" equivalent)
+    w[x][WORLD_H - 1] = OBSIDIAN;
+    w[x][WORLD_H - 2] = OBSIDIAN;
+    // Stone-ceiling cap
+    w[x][0] = OBSIDIAN;
+  }
+
+  // Lava lakes: punch valleys into the surface and fill with lava
+  for (let i = 0; i < 14; i++) {
+    const cx = Math.floor(Math.random() * WORLD_W);
+    const width = 4 + Math.floor(Math.random() * 8);
+    let lavaY = 0;
+    for (let dx = -width; dx <= width; dx++) {
+      const x = cx + dx;
+      if (x < 0 || x >= WORLD_W) continue;
+      // Find surface in this column
+      let surf = 0;
+      for (let y = 0; y < WORLD_H; y++) {
+        if (w[x][y] === NETHERRACK) { surf = y; break; }
+      }
+      const depth = 2 + Math.floor((width - Math.abs(dx)) * 0.6);
+      for (let d = 0; d < depth; d++) {
+        if (surf + d >= WORLD_H - 2) break;
+        w[x][surf + d] = LAVA;
+      }
+      lavaY = Math.max(lavaY, surf);
+    }
+  }
+
+  // Glowstone clusters on the ceiling
+  for (let i = 0; i < 20; i++) {
+    const cx = Math.floor(Math.random() * WORLD_W);
+    // Find ceiling row in this column
+    let ceil = 0;
+    for (let y = 0; y < WORLD_H; y++) {
+      if (w[cx][y] === NETHERRACK) ceil = y;
+      else if (w[cx][y] === AIR && ceil > 0) break;
+    }
+    const size = 2 + Math.floor(Math.random() * 4);
+    for (let dx = -size; dx <= size; dx++) for (let dy = 0; dy <= 1; dy++) {
+      const x = cx + dx, y = ceil + dy;
+      if (x < 1 || x >= WORLD_W - 1 || y < 1 || y >= WORLD_H - 1) continue;
+      if (w[x][y] === NETHERRACK || w[x][y] === AIR) {
+        if (Math.random() < 0.7) w[x][y] = GLOWSTONE;
+      }
+    }
+  }
+
+  // Soul sand patches on the surface
+  for (let x = 0; x < WORLD_W; x++) {
+    let surf = -1;
+    for (let y = 0; y < WORLD_H; y++) {
+      if (w[x][y] === NETHERRACK) { surf = y; break; }
+    }
+    if (surf > 0 && Math.random() < 0.12) {
+      const len = 1 + Math.floor(Math.random() * 4);
+      for (let dx = 0; dx < len && x + dx < WORLD_W; dx++) {
+        if (w[x+dx][surf] === NETHERRACK) w[x+dx][surf] = SOUL_SAND;
+      }
+    }
+  }
+
+  // Carve some horizontal tunnels for exploration
+  for (let i = 0; i < 6; i++) {
+    let cx = Math.floor(Math.random() * WORLD_W);
+    let cy = 20 + Math.floor(Math.random() * 25);
+    const len = 30 + Math.floor(Math.random() * 40);
+    for (let j = 0; j < len; j++) {
+      for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) {
+        const x = cx + dx, y = cy + dy;
+        if (x > 0 && x < WORLD_W - 1 && y > 1 && y < WORLD_H - 2 && w[x][y] === NETHERRACK) {
+          w[x][y] = AIR;
+        }
+      }
+      cx += Math.floor(Math.random() * 3) - 1;
+      cy += Math.floor(Math.random() * 3) - 1;
+      cy = Math.max(4, Math.min(WORLD_H - 4, cy));
+    }
+  }
+}
+
+// ===== NETHER STRUCTURES =====
+// Build a "nether fortress" pocket inside the nether: a rectangular room
+// of obsidian-brick walls with a glowstone-lit ceiling, optional lava
+// trench in the floor, and door openings on each side.
+function buildNetherFortress(centerX, floorY) {
+  const w = netherData;
+  const ROOM_W = 10 + Math.floor(Math.random() * 6);  // 10..15
+  const ROOM_H = 5 + Math.floor(Math.random() * 3);   // 5..7
+  const left  = Math.max(2, centerX - Math.floor(ROOM_W / 2));
+  const right = Math.min(WORLD_W - 3, left + ROOM_W);
+  const top   = Math.max(2, floorY - ROOM_H);
+  const bot   = Math.min(WORLD_H - 3, floorY);
+
+  // Clear the interior to AIR
+  for (let x = left; x <= right; x++) {
+    for (let y = top; y <= bot; y++) {
+      w[x][y] = AIR;
+    }
+  }
+
+  // Walls: obsidian frame
+  for (let x = left; x <= right; x++) {
+    w[x][top] = OBSIDIAN;   // ceiling
+    w[x][bot] = OBSIDIAN;   // floor
+  }
+  for (let y = top; y <= bot; y++) {
+    w[left][y]  = OBSIDIAN;
+    w[right][y] = OBSIDIAN;
+  }
+
+  // Glowstone lamps embedded in the ceiling
+  for (let x = left + 1; x < right; x += 2) {
+    w[x][top] = GLOWSTONE;
+  }
+
+  // Soul-sand floor strip and a lava trench down the middle (only if room is tall enough)
+  if (ROOM_H >= 5) {
+    const trenchY = bot - 1;
+    for (let x = left + 2; x <= right - 2; x++) {
+      // alternate trench / soul sand for visual interest
+      w[x][trenchY] = (x % 3 === 0) ? LAVA : SOUL_SAND;
+    }
+  }
+
+  // Doorways: punch a 2-tall opening in each side wall just above the floor
+  const doorY1 = bot - 1, doorY2 = bot - 2;
+  if (doorY2 > top) {
+    w[left][doorY1]  = AIR; w[left][doorY2]  = AIR;
+    w[right][doorY1] = AIR; w[right][doorY2] = AIR;
+    // Carve a short connecting tunnel out from each doorway so the room
+    // isn't sealed inside the netherrack mass
+    for (let d = 1; d <= 4; d++) {
+      if (left - d >= 1) {
+        w[left - d][doorY1] = AIR; w[left - d][doorY2] = AIR;
+      }
+      if (right + d < WORLD_W - 1) {
+        w[right + d][doorY1] = AIR; w[right + d][doorY2] = AIR;
+      }
+    }
+  }
+
+  // A treasure block: gold ore embedded in the back corner ceiling
+  if (top + 1 < bot) {
+    w[left + 1][top + 1] = GOLD_ORE;
+    w[right - 1][top + 1] = GOLD_ORE;
+  }
+
+  // A few netherrack support pillars
+  if (ROOM_W >= 8) {
+    const mid = Math.floor((left + right) / 2);
+    for (let y = top + 1; y < bot - 1; y++) {
+      if (Math.random() < 0.6) w[mid][y] = NETHERRACK;
+    }
+  }
+}
+
+// Place a handful of fortresses scattered through the nether.
+function generateNetherStructures() {
+  const count = 3 + Math.floor(Math.random() * 2); // 3..4
+  const placed = [];
+  for (let i = 0; i < count; i++) {
+    let tries = 0;
+    while (tries < 30) {
+      const cx = 12 + Math.floor(Math.random() * (WORLD_W - 24));
+      // Find a netherrack surface in that column
+      let surf = -1;
+      for (let y = 6; y < WORLD_H - 4; y++) {
+        if (netherData[cx][y] === NETHERRACK || netherData[cx][y] === SOUL_SAND) {
+          surf = y; break;
+        }
+      }
+      // Skip if too close to another fortress or too shallow/deep
+      if (surf < 12 || surf > WORLD_H - 6) { tries++; continue; }
+      if (placed.some(p => Math.abs(p.x - cx) < 16)) { tries++; continue; }
+      buildNetherFortress(cx, surf + 4);  // room straddles the surface line
+      placed.push({ x: cx, y: surf });
+      break;
+    }
+  }
+}
+
+// ===== PORTAL =====
+// Build a 4-wide x 5-tall obsidian frame on top of a column. Returns the base (x, baseY).
+// baseY is the y of the bottom obsidian row. Inner cells (3 tall x 2 wide) are filled
+// with NETHER_PORTAL blocks.
+function buildPortal(worldRef, baseX, baseY, lit) {
+  if (lit === undefined) lit = true;
+  const W = 4, H = 5;
+  for (let dx = 0; dx < W; dx++) {
+    for (let dy = 0; dy < H; dy++) {
+      const x = baseX + dx;
+      const y = baseY - dy;
+      if (x < 0 || x >= WORLD_W || y < 0 || y >= WORLD_H) continue;
+      const isFrame = (dx === 0 || dx === W - 1 || dy === 0 || dy === H - 1);
+      if (isFrame) {
+        worldRef[x][y] = OBSIDIAN;
+      } else if (lit) {
+        worldRef[x][y] = NETHER_PORTAL;
+      } else {
+        worldRef[x][y] = AIR;
+      }
+    }
+  }
+  return { x: baseX, y: baseY };
+}
+
+// Pick a random surface column far enough from spawn and put a portal there.
+function spawnOverworldPortal() {
+  for (let attempt = 0; attempt < 60; attempt++) {
+    const x = 6 + Math.floor(Math.random() * (WORLD_W - 16));
+    // Don't spawn too close to player spawn
+    if (Math.abs(x - WORLD_W / 2) < 8) continue;
+    // Find surface (first non-air from top)
+    let surf = -1;
+    for (let y = 0; y < WORLD_H; y++) {
+      if (overworldData[x][y] !== AIR && overworldData[x][y] !== WATER) { surf = y; break; }
+    }
+    if (surf < 5) continue;
+    // Make sure 4 columns of clear ground for the frame
+    let ok = true;
+    for (let dx = 0; dx < 4; dx++) {
+      const sx = x + dx;
+      if (sx >= WORLD_W) { ok = false; break; }
+      // require surface y in similar range
+      let s = -1;
+      for (let yy = 0; yy < WORLD_H; yy++) {
+        if (overworldData[sx][yy] !== AIR && overworldData[sx][yy] !== WATER) { s = yy; break; }
+      }
+      if (s < 0 || Math.abs(s - surf) > 1) { ok = false; break; }
+    }
+    if (!ok) continue;
+    const baseY = surf; // bottom obsidian replaces the surface tile
+    portalSite.overworld = buildPortal(overworldData, x, baseY, true);
+    return;
+  }
+  // Fallback at spawn area
+  portalSite.overworld = buildPortal(overworldData, Math.floor(WORLD_W / 2) + 4, 25, true);
+}
+
+// Place a nether-side portal at a mapped landing site if one isn't already present.
+function ensureNetherPortal(overworldX, overworldY) {
+  if (portalSite.nether) return portalSite.nether;
+  // Map overworld x to nether x with a small compression
+  let nx = Math.max(4, Math.min(WORLD_W - 8, Math.floor(overworldX / 2) + WORLD_W / 4));
+  // Find a clear floor in nether near nx
+  let baseY = -1;
+  for (let attempt = 0; attempt < 30; attempt++) {
+    const tx = Math.max(4, Math.min(WORLD_W - 8, nx + Math.floor((Math.random() - 0.5) * 12)));
+    // Find first solid block from row 4 downward (skip ceiling)
+    let surf = -1;
+    for (let y = 5; y < WORLD_H - 3; y++) {
+      if (netherData[tx][y] === NETHERRACK || netherData[tx][y] === SOUL_SAND) {
+        // Check that there's open space above for the portal frame
+        let clear = true;
+        for (let dy = 1; dy <= 5; dy++) {
+          for (let dx = 0; dx < 4; dx++) {
+            const b = netherData[tx + dx]?.[y - dy];
+            if (b !== undefined && b !== AIR && b !== NETHERRACK) { clear = false; break; }
+          }
+          if (!clear) break;
+        }
+        if (clear) { surf = y; break; }
+      }
+    }
+    if (surf >= 0) { nx = tx; baseY = surf; break; }
+  }
+  if (baseY < 0) {
+    // Carve out an emergency pocket
+    nx = Math.floor(WORLD_W / 2);
+    baseY = 40;
+    for (let dx = -1; dx < 5; dx++) for (let dy = -5; dy < 2; dy++) {
+      const x = nx + dx, y = baseY + dy;
+      if (x > 0 && x < WORLD_W && y > 0 && y < WORLD_H) {
+        netherData[x][y] = (dy === 1) ? NETHERRACK : AIR;
+      }
+    }
+  }
+  portalSite.nether = buildPortal(netherData, nx, baseY, true);
+  return portalSite.nether;
+}
+
+generateWorld();
+generateNether();
+generateNetherStructures();
+spawnOverworldPortal();
+
+// ===== INVENTORY (9-slot hotbar) =====
+const hotbar = new Array(9).fill(null); // {id, count} or null
+let selectedSlot = 0;
+hotbar[0] = { id: WOOD_PICK, count: 1 };
+
+function addToInventory(itemId, count) {
+  if (count === undefined) count = 1;
+  // Stack into existing slots first
+  for (let i = 0; i < 9; i++) {
+    if (hotbar[i] && hotbar[i].id === itemId && hotbar[i].count < 64) {
+      const add = Math.min(count, 64 - hotbar[i].count);
+      hotbar[i].count += add;
+      count -= add;
+      if (count <= 0) return true;
+    }
+  }
+  // Then empty slots
+  for (let i = 0; i < 9; i++) {
+    if (!hotbar[i]) {
+      const add = Math.min(count, 64);
+      hotbar[i] = { id: itemId, count: add };
+      count -= add;
+      if (count <= 0) return true;
+    }
+  }
+  return count <= 0;
+}
+
+function countItem(itemId) {
+  let t = 0;
+  for (let i = 0; i < 9; i++) if (hotbar[i] && hotbar[i].id === itemId) t += hotbar[i].count;
+  return t;
+}
+
+function removeItem(itemId, count) {
+  for (let i = 0; i < 9; i++) {
+    if (hotbar[i] && hotbar[i].id === itemId) {
+      const rm = Math.min(count, hotbar[i].count);
+      hotbar[i].count -= rm;
+      count -= rm;
+      if (hotbar[i].count <= 0) hotbar[i] = null;
+      if (count <= 0) return true;
+    }
+  }
+  return count <= 0;
+}
+
+function getCurrentTool() {
+  const slot = hotbar[selectedSlot];
+  if (!slot || slot.id <= 20) return { tier: 0, speed: 1, type: 'hand' };
+  const info = ITEM_INFO[slot.id];
+  if (info && info.toolType === 'pickaxe') return { tier: info.toolTier, speed: info.speed, type: 'pickaxe' };
+  return { tier: 0, speed: 1, type: 'hand' };
+}
+
+// ===== ARMOR =====
+const armorEquip = { helmet: false, chest: false, legs: false, boots: false };
+
+function canCraft(recipe) {
+  for (const inp of recipe.inputs) {
+    if (countItem(inp.id) < inp.count) return false;
+  }
+  return true;
+}
+
+function craftRecipe(idx) {
+  const recipe = recipes[idx];
+  if (!canCraft(recipe)) return;
+  for (const inp of recipe.inputs) removeItem(inp.id, inp.count);
+  const info = ITEM_INFO[recipe.output.id];
+  if (info && info.armorSlot) {
+    armorEquip[info.armorSlot] = true;
+  } else {
+    addToInventory(recipe.output.id, recipe.output.count);
+  }
+}
+
+// ===== PLAYER & STATE =====
+let spawnX = WORLD_W / 2, spawnY = 0;
+for (let y = 0; y < WORLD_H; y++) { if (world[Math.floor(spawnX)][y] !== AIR) { spawnY = y - 2; break; } }
+
+const player = { x: spawnX * TILE, y: spawnY * TILE, w: 22, h: 56, vx: 0, vy: 0, onGround: false, facing: 1, hp: 20, hurtCooldown: 0, lavaCooldown: 0 };
+const camera = { x: 0, y: 0 };
+const particles = [];
+let craftingOpen = false;
+let breakProgress = 0, breakingX = -1, breakingY = -1;
+let mouseX = 0, mouseY = 0, mouseDown = false, mouseButton = 0;
+let portalCooldown = 0;          // frames to wait before re-triggering
+let portalSpawnMessage = '';      // shown briefly on first frame
+let portalMessageTimer = 0;
+
+// ===== SOUND (WebAudio) =====
+let audioCtx = null;
+function ensureAudio() {
+  if (!audioCtx) {
+    try { audioCtx = new (window.AudioContext || window.webkitAudioContext)(); }
+    catch (_) { audioCtx = null; }
+  }
+  if (audioCtx && audioCtx.state === 'suspended') audioCtx.resume();
+  return audioCtx;
+}
+function playNoiseBurst(duration, freq, gain, type) {
+  const ctx = ensureAudio(); if (!ctx) return;
+  // Short noise filtered through bandpass + envelope
+  const bufSize = Math.floor(ctx.sampleRate * duration);
+  const buf = ctx.createBuffer(1, bufSize, ctx.sampleRate);
+  const data = buf.getChannelData(0);
+  for (let i = 0; i < bufSize; i++) data[i] = (Math.random() * 2 - 1) * (1 - i / bufSize);
+  const src = ctx.createBufferSource(); src.buffer = buf;
+  const bp = ctx.createBiquadFilter(); bp.type = type || 'bandpass'; bp.frequency.value = freq; bp.Q.value = 1.2;
+  const g = ctx.createGain();
+  g.gain.setValueAtTime(gain, ctx.currentTime);
+  g.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + duration);
+  src.connect(bp); bp.connect(g); g.connect(ctx.destination);
+  src.start();
+}
+function playTone(freqStart, freqEnd, duration, gain, type) {
+  const ctx = ensureAudio(); if (!ctx) return;
+  const osc = ctx.createOscillator(); osc.type = type || 'sine';
+  osc.frequency.setValueAtTime(freqStart, ctx.currentTime);
+  osc.frequency.exponentialRampToValueAtTime(Math.max(40, freqEnd), ctx.currentTime + duration);
+  const g = ctx.createGain();
+  g.gain.setValueAtTime(0.0001, ctx.currentTime);
+  g.gain.exponentialRampToValueAtTime(gain, ctx.currentTime + 0.01);
+  g.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + duration);
+  osc.connect(g); g.connect(ctx.destination);
+  osc.start(); osc.stop(ctx.currentTime + duration + 0.05);
+}
+const sfx = {
+  footstep: () => playNoiseBurst(0.08, dimension === 'nether' ? 220 : 140, 0.15, 'lowpass'),
+  dig:      () => playNoiseBurst(0.18, 320, 0.25, 'bandpass'),
+  place:    () => playTone(420, 280, 0.09, 0.18, 'square'),
+  portal:   () => { playTone(110, 440, 0.9, 0.25, 'sawtooth'); playTone(220, 880, 0.9, 0.12, 'sine'); },
+  hurt:     () => playTone(420, 120, 0.18, 0.3, 'square'),
+};
+// First user gesture unlocks audio in browsers
+window.addEventListener('mousedown', ensureAudio, { once: true });
+window.addEventListener('keydown',   ensureAudio, { once: true });
+
+// ===== INPUT =====
+const keys = {};
+window.addEventListener('keydown', e => {
+  keys[e.code] = true;
+  if (e.code === 'KeyC') { craftingOpen = !craftingOpen; e.preventDefault(); }
+  if (e.code === 'Escape' && craftingOpen) craftingOpen = false;
+  const digit = e.code.match(/^Digit(\d)$/);
+  if (digit && digit[1] >= '1' && digit[1] <= '9') selectedSlot = parseInt(digit[1]) - 1;
+});
+window.addEventListener('keyup', e => { keys[e.code] = false; });
+
+canvas.addEventListener('mousemove', e => {
+  const r = canvas.getBoundingClientRect();
+  mouseX = e.clientX - r.left;
+  mouseY = e.clientY - r.top;
+});
+
+canvas.addEventListener('mousedown', e => {
+  e.preventDefault();
+  if (craftingOpen) { handleCraftingClick(); return; }
+  mouseDown = true;
+  mouseButton = e.button;
+  if (e.button === 2) placeBlock();
+});
+canvas.addEventListener('mouseup', () => { mouseDown = false; breakProgress = 0; breakingX = -1; breakingY = -1; });
+canvas.addEventListener('contextmenu', e => e.preventDefault());
+canvas.addEventListener('wheel', e => {
+  e.preventDefault();
+  if (!craftingOpen) selectedSlot = (selectedSlot + (e.deltaY > 0 ? 1 : -1) + 9) % 9;
+});
+
+// ===== CRAFTING CLICK =====
+const PANEL_W = 480, PANEL_H = 470;
+const PANEL_X = (VIEW_W - PANEL_W) / 2, PANEL_Y = (VIEW_H - PANEL_H) / 2;
+const ROW_H = 33;
+
+function handleCraftingClick() {
+  const rx = mouseX - PANEL_X, ry = mouseY - PANEL_Y;
+  if (rx < 0 || rx > PANEL_W || ry < 0 || ry > PANEL_H) { craftingOpen = false; return; }
+  const idx = Math.floor((ry - 42) / ROW_H);
+  if (idx >= 0 && idx < recipes.length) {
+    // Check click is on the craft button area (right side)
+    if (rx > PANEL_W - 75) craftRecipe(idx);
+  }
+}
+
+// ===== PHYSICS =====
+function isSolid(tx, ty) {
+  if (tx < 0 || tx >= WORLD_W || ty < 0 || ty >= WORLD_H) return true;
+  const b = world[tx][ty];
+  // Walk-through blocks
+  return b !== AIR && b !== WATER && b !== NETHER_PORTAL && b !== LAVA;
+}
+
+function collide(e) {
+  e.x += e.vx;
+  let l = Math.floor(e.x / TILE), r = Math.floor((e.x + e.w - 1) / TILE);
+  let t = Math.floor(e.y / TILE), b = Math.floor((e.y + e.h - 1) / TILE);
+  for (let tx = l; tx <= r; tx++) for (let ty = t; ty <= b; ty++) {
+    if (isSolid(tx, ty)) {
+      if (e.vx > 0) e.x = tx * TILE - e.w; else if (e.vx < 0) e.x = (tx + 1) * TILE;
+      e.vx = 0;
+    }
+  }
+  e.y += e.vy;
+  l = Math.floor(e.x / TILE); r = Math.floor((e.x + e.w - 1) / TILE);
+  t = Math.floor(e.y / TILE); b = Math.floor((e.y + e.h - 1) / TILE);
+  e.onGround = false;
+  for (let tx = l; tx <= r; tx++) for (let ty = t; ty <= b; ty++) {
+    if (isSolid(tx, ty)) {
+      if (e.vy > 0) { e.y = ty * TILE - e.h; e.onGround = true; }
+      else if (e.vy < 0) e.y = (ty + 1) * TILE;
+      e.vy = 0;
+    }
+  }
+}
+
+// ===== BLOCK ACTIONS =====
+function getMouseTile() {
+  return { x: Math.floor((mouseX + camera.x) / TILE), y: Math.floor((mouseY + camera.y) / TILE) };
+}
+function inReach(tx, ty) {
+  return Math.hypot(player.x + player.w/2 - (tx*TILE+TILE/2), player.y + player.h/2 - (ty*TILE+TILE/2)) < TILE * 5;
+}
+
+function breakBlock(tx, ty) {
+  if (tx < 0 || tx >= WORLD_W || ty < 0 || ty >= WORLD_H) return;
+  const blockType = world[tx][ty];
+  if (blockType === AIR || blockType === WATER) return;
+  if (!inReach(tx, ty)) return;
+
+  const block = BLOCK_INFO[blockType];
+  const tool = getCurrentTool();
+
+  // Speed: pickaxe on pickaxe-required blocks uses tool speed, else hand speed (slow on hard blocks)
+  let speedMult = 1;
+  if (tool.type === 'pickaxe') speedMult = tool.speed;
+  else if (block.pickaxe) speedMult = 0.3;
+
+  if (breakingX !== tx || breakingY !== ty) { breakProgress = 0; breakingX = tx; breakingY = ty; }
+
+  breakProgress += speedMult / 60;
+  if (breakProgress >= block.hardness) {
+    world[tx][ty] = AIR;
+    breakProgress = 0; breakingX = -1; breakingY = -1;
+    sfx.dig();
+
+    // Drop item if tool tier sufficient
+    if (block.drop !== undefined && block.drop !== null && tool.tier >= (block.minTier || 0)) {
+      addToInventory(block.drop);
+    } else if (block.drop !== undefined && block.drop !== null && !block.minTier) {
+      addToInventory(block.drop);
+    }
+
+    // Particles
+    for (let i = 0; i < 6; i++) {
+      particles.push({
+        x: tx*TILE+TILE/2, y: ty*TILE+TILE/2,
+        vx: (Math.random()-0.5)*4, vy: (Math.random()-0.5)*4-2,
+        life: 30, color: block.color, size: Math.random()*4+2,
+      });
+    }
+  }
+}
+
+function placeBlock() {
+  const tile = getMouseTile();
+  if (tile.x < 0 || tile.x >= WORLD_W || tile.y < 0 || tile.y >= WORLD_H) return;
+  if (world[tile.x][tile.y] !== AIR) return;
+  if (!inReach(tile.x, tile.y)) return;
+  const slot = hotbar[selectedSlot];
+  if (!slot || slot.id > 20) return; // must be a block
+  const bx = tile.x * TILE, by = tile.y * TILE;
+  if (bx < player.x + player.w && bx + TILE > player.x && by < player.y + player.h && by + TILE > player.y) return;
+  world[tile.x][tile.y] = slot.id;
+  slot.count--;
+  if (slot.count <= 0) hotbar[selectedSlot] = null;
+  sfx.place();
+}
+
+// ===== DIMENSION SWITCHING =====
+function switchDimension(target) {
+  if (target === dimension) return;
+  sfx.portal();
+  // Remember where we were on this side
+  savedPos[dimension] = { x: player.x, y: player.y };
+  // Swap active world
+  dimension = target;
+  world = (target === 'nether') ? netherData : overworldData;
+  // Ensure portal exists on the destination side
+  if (target === 'nether') {
+    ensureNetherPortal(player.x / TILE, player.y / TILE);
+  }
+  // Teleport to portal on the destination side — land just outside the frame
+  const site = portalSite[target];
+  if (site) {
+    // Stand to the right of the frame, feet on top of whatever ground is below
+    player.x = (site.x + 4) * TILE;
+    player.y = site.y * TILE - player.h;
+    player.vx = 0; player.vy = 0;
+  } else if (savedPos[target]) {
+    player.x = savedPos[target].x; player.y = savedPos[target].y;
+  }
+  portalCooldown = 60;
+  portalMessageTimer = 120;
+  portalSpawnMessage = (target === 'nether') ? 'You feel the heat of the Nether...' : 'Back to the Overworld';
+}
+
+function checkPortalContact() {
+  if (portalCooldown > 0) { portalCooldown--; return; }
+  // Sample the tile at player center
+  const cx = Math.floor((player.x + player.w / 2) / TILE);
+  const cy = Math.floor((player.y + player.h / 2) / TILE);
+  if (cx >= 0 && cx < WORLD_W && cy >= 0 && cy < WORLD_H) {
+    if (world[cx][cy] === NETHER_PORTAL) {
+      switchDimension(dimension === 'overworld' ? 'nether' : 'overworld');
+    }
+  }
+}
+
+function checkLavaContact() {
+  player.lavaCooldown = Math.max(0, player.lavaCooldown - 1);
+  const cx = Math.floor((player.x + player.w / 2) / TILE);
+  const cyFeet = Math.floor((player.y + player.h - 1) / TILE);
+  const cyMid  = Math.floor((player.y + player.h / 2) / TILE);
+  if ((world[cx]?.[cyFeet] === LAVA || world[cx]?.[cyMid] === LAVA) && player.lavaCooldown === 0) {
+    player.hp = Math.max(0, player.hp - 2);
+    player.lavaCooldown = 30;
+    player.hurtCooldown = 20;
+    sfx.hurt();
+    // Knockback up a bit
+    player.vy = -6;
+    if (player.hp <= 0) respawn();
+  }
+}
+
+function respawn() {
+  // Bounce back to overworld
+  if (dimension !== 'overworld') {
+    dimension = 'overworld'; world = overworldData;
+  }
+  player.hp = 20;
+  player.x = spawnX * TILE; player.y = spawnY * TILE;
+  player.vx = 0; player.vy = 0;
+  portalMessageTimer = 90;
+  portalSpawnMessage = 'You died. Back to spawn.';
+}
+
+// ===== COLOR HELPERS (for isometric shading) =====
+function _parseHex(hex) {
+  // accepts #RGB or #RRGGBB
+  let s = hex.replace('#', '');
+  if (s.length === 3) s = s.split('').map(c => c + c).join('');
+  return [parseInt(s.slice(0,2),16), parseInt(s.slice(2,4),16), parseInt(s.slice(4,6),16)];
+}
+function shadeColor(hex, delta) {
+  const [r,g,b] = _parseHex(hex);
+  const clamp = v => Math.max(0, Math.min(255, v));
+  return `rgb(${clamp(r+delta)},${clamp(g+delta)},${clamp(b+delta)})`;
+}
+
+// ===== DRAWING: ISOMETRIC TOP / SIDE FACES =====
+const ISO_DEPTH = 7; // pixels of pseudo-3D depth offset (up + right)
+
+function drawTopFace(c, x, y, size, type) {
+  const info = BLOCK_INFO[type];
+  if (!info || !info.color) return;
+  // Bright top face — light from upper-left
+  c.fillStyle = shadeColor(info.color, 45);
+  c.beginPath();
+  c.moveTo(x, y);
+  c.lineTo(x + ISO_DEPTH, y - ISO_DEPTH);
+  c.lineTo(x + size + ISO_DEPTH, y - ISO_DEPTH);
+  c.lineTo(x + size, y);
+  c.closePath();
+  c.fill();
+  // Subtle outline so faces don't blur into neighbors
+  c.strokeStyle = 'rgba(0,0,0,0.25)'; c.lineWidth = 1;
+  c.stroke();
+  // Glowstone / lava / portal glow on the top
+  if (type === GLOWSTONE) {
+    c.fillStyle = 'rgba(255,250,200,0.35)';
+    c.beginPath();
+    c.moveTo(x, y); c.lineTo(x + ISO_DEPTH, y - ISO_DEPTH);
+    c.lineTo(x + size + ISO_DEPTH, y - ISO_DEPTH); c.lineTo(x + size, y);
+    c.closePath(); c.fill();
+  }
+}
+
+function drawRightFace(c, x, y, size, type) {
+  const info = BLOCK_INFO[type];
+  if (!info || !info.color) return;
+  // Darker right face — light from upper-left
+  c.fillStyle = shadeColor(info.color, -35);
+  c.beginPath();
+  c.moveTo(x + size, y);
+  c.lineTo(x + size + ISO_DEPTH, y - ISO_DEPTH);
+  c.lineTo(x + size + ISO_DEPTH, y + size - ISO_DEPTH);
+  c.lineTo(x + size, y + size);
+  c.closePath();
+  c.fill();
+  c.strokeStyle = 'rgba(0,0,0,0.25)'; c.lineWidth = 1;
+  c.stroke();
+}
+
+// ===== DRAWING: BLOCKS =====
+function drawBlock(c, x, y, size, type) {
+  const info = BLOCK_INFO[type];
+  if (!info || !info.color) return;
+  const s = size / TILE;
+
+  c.fillStyle = info.color;
+  c.fillRect(x, y, size, size);
+  c.globalAlpha = 0.15;
+
+  switch (type) {
+    case GRASS:
+      c.fillStyle = '#2D5A1E'; c.fillRect(x, y+size*0.35, size, size*0.65);
+      c.globalAlpha = 0.3; c.fillStyle = '#5DB335';
+      for (let i=0;i<5;i++) c.fillRect(x+(i*size/5)+2*s, y, 2*s, 4*s);
+      break;
+    case DIRT:
+      c.fillStyle = '#000';
+      for (let i=0;i<4;i++) c.fillRect(x+((i*7+3)%28)*s, y+((i*11+5)%28)*s, 3*s, 2*s);
+      break;
+    case STONE:
+      c.fillStyle = '#666'; c.fillRect(x, y, size/2, size/2); c.fillRect(x+size/2, y+size/2, size/2, size/2);
+      c.fillStyle = '#999'; c.globalAlpha = 0.2;
+      for (let i=0;i<3;i++) c.fillRect(x+((i*9+2)%24)*s, y+((i*13+4)%24)*s, 5*s, 3*s);
+      break;
+    case WOOD:
+      c.fillStyle = '#4A2E14';
+      for (let i=0;i<4;i++) c.fillRect(x, y+i*size/4, size, 1*s);
+      c.fillRect(x+size/2-1*s, y, 2*s, size);
+      break;
+    case LEAVES:
+      c.fillStyle = '#1A4D0F';
+      for (let i=0;i<6;i++) c.fillRect(x+((i*7)%24)*s, y+((i*11)%24)*s, 6*s, 6*s);
+      break;
+    case SAND:
+      c.fillStyle = '#C4AA55';
+      for (let i=0;i<5;i++) c.fillRect(x+((i*7+1)%26)*s, y+((i*9+3)%26)*s, 3*s, 2*s);
+      break;
+    case WATER:
+      c.fillStyle = '#2255AA';
+      for (let i=0;i<3;i++) c.fillRect(x+i*size/3, y+size/3+Math.sin(Date.now()/500+i)*3, size/3, 2*s);
+      break;
+    case COAL_ORE:
+      c.fillStyle = '#666'; c.fillRect(x,y,size/2,size/2); c.fillRect(x+size/2,y+size/2,size/2,size/2);
+      c.globalAlpha = 0.7; c.fillStyle = '#111';
+      c.fillRect(x+s*4, y+s*4, s*6, s*6); c.fillRect(x+s*18, y+s*12, s*7, s*5);
+      c.fillRect(x+s*8, y+s*20, s*5, s*7); c.fillRect(x+s*22, y+s*24, s*6, s*4);
+      break;
+    case IRON_ORE:
+      c.fillStyle = '#666'; c.fillRect(x,y,size/2,size/2); c.fillRect(x+size/2,y+size/2,size/2,size/2);
+      c.globalAlpha = 0.8; c.fillStyle = '#D4A574';
+      c.fillRect(x+s*5, y+s*5, s*5, s*5); c.fillRect(x+s*20, y+s*10, s*6, s*5);
+      c.fillRect(x+s*10, y+s*22, s*5, s*5); c.fillRect(x+s*22, y+s*22, s*4, s*4);
+      break;
+    case GOLD_ORE:
+      c.fillStyle = '#666'; c.fillRect(x,y,size/2,size/2); c.fillRect(x+size/2,y+size/2,size/2,size/2);
+      c.globalAlpha = 0.85; c.fillStyle = '#FFD700';
+      c.fillRect(x+s*6, y+s*6, s*5, s*4); c.fillRect(x+s*20, y+s*8, s*5, s*5);
+      c.fillRect(x+s*8, y+s*20, s*6, s*5); c.fillRect(x+s*21, y+s*23, s*5, s*4);
+      break;
+    case DIAMOND_ORE:
+      c.fillStyle = '#666'; c.fillRect(x,y,size/2,size/2); c.fillRect(x+size/2,y+size/2,size/2,size/2);
+      c.globalAlpha = 0.9; c.fillStyle = '#5CE6E6';
+      c.fillRect(x+s*5, y+s*7, s*5, s*5); c.fillRect(x+s*19, y+s*5, s*6, s*5);
+      c.fillRect(x+s*9, y+s*21, s*5, s*5); c.fillRect(x+s*22, y+s*20, s*4, s*5);
+      break;
+    case NETHERRACK:
+      c.fillStyle = '#5A1818';
+      for (let i=0;i<5;i++) c.fillRect(x+((i*9+1)%26)*s, y+((i*7+5)%26)*s, 4*s, 3*s);
+      c.globalAlpha = 0.6; c.fillStyle = '#2E0808';
+      for (let i=0;i<3;i++) c.fillRect(x+((i*11+4)%24)*s, y+((i*13+2)%24)*s, 3*s, 3*s);
+      break;
+    case LAVA: {
+      c.fillStyle = '#FF8030';
+      const t1 = Date.now()/200;
+      for (let i=0;i<4;i++) c.fillRect(x+i*size/4, y+size*0.3+Math.sin(t1+i*1.5)*4*s, size/4, 4*s);
+      c.fillStyle = '#FFD040'; c.globalAlpha = 0.7;
+      for (let i=0;i<3;i++) c.fillRect(x+((i*11+3)%26)*s, y+((i*7+8)%24)*s, 4*s, 4*s);
+      break;
+    }
+    case GLOWSTONE:
+      c.fillStyle = '#E0A820';
+      c.fillRect(x, y, size, size);
+      c.globalAlpha = 0.9; c.fillStyle = '#FFF6A0';
+      for (let i=0;i<6;i++) c.fillRect(x+((i*7+2)%26)*s, y+((i*11+4)%26)*s, 4*s, 3*s);
+      c.globalAlpha = 0.4; c.fillStyle = '#FFFFE0';
+      c.fillRect(x, y, size, size);
+      break;
+    case OBSIDIAN:
+      c.fillStyle = '#0E0420';
+      c.fillRect(x, y, size, size);
+      c.globalAlpha = 0.5; c.fillStyle = '#4A1F70';
+      for (let i=0;i<4;i++) c.fillRect(x+((i*9+3)%24)*s, y+((i*11+5)%24)*s, 4*s, 2*s);
+      c.globalAlpha = 0.3; c.fillStyle = '#B080FF';
+      c.fillRect(x+s*2, y+s*2, 3*s, 1*s);
+      break;
+    case NETHER_PORTAL: {
+      // Animated swirly purple
+      const t2 = Date.now()/300;
+      c.fillStyle = '#3A0050';
+      c.fillRect(x, y, size, size);
+      for (let i=0;i<6;i++) {
+        const a = t2 + i*1.04;
+        const r = size*0.35 + Math.sin(t2*2 + i)*size*0.1;
+        const cx = x + size/2 + Math.cos(a)*r*0.4;
+        const cy = y + size/2 + Math.sin(a)*r*0.4;
+        c.fillStyle = `rgba(${160+i*10}, ${40+i*20}, ${220-i*10}, 0.7)`;
+        c.fillRect(cx-2*s, cy-2*s, 4*s, 4*s);
+      }
+      c.globalAlpha = 0.4; c.fillStyle = '#D080FF';
+      c.fillRect(x, y, size, size);
+      break;
+    }
+    case SOUL_SAND:
+      c.fillStyle = '#7A5238';
+      c.fillRect(x, y, size, size);
+      c.globalAlpha = 0.7; c.fillStyle = '#3A2010';
+      // Sad face pits
+      c.fillRect(x+s*8, y+s*10, 3*s, 3*s);
+      c.fillRect(x+s*21, y+s*10, 3*s, 3*s);
+      c.fillRect(x+s*10, y+s*22, 12*s, 2*s);
+      break;
+  }
+  c.globalAlpha = 1;
+  c.strokeStyle = 'rgba(0,0,0,0.15)'; c.lineWidth = 1;
+  c.strokeRect(x+0.5, y+0.5, size-1, size-1);
+}
+
+// ===== DRAWING: ITEM ICONS =====
+function drawItemIcon(c, x, y, size, id) {
+  if (id <= 20) { drawBlock(c, x, y, size, id); return; }
+  const info = ITEM_INFO[id];
+  if (!info) return;
+  const s = size;
+
+  switch (info.icon) {
+    case 'stick':
+      c.fillStyle = '#6B4226';
+      c.fillRect(x+s*0.4, y+s*0.1, s*0.15, s*0.8);
+      c.fillStyle = '#8B6914';
+      c.fillRect(x+s*0.42, y+s*0.12, s*0.11, s*0.76);
+      break;
+    case 'lump':
+      c.fillStyle = info.color;
+      c.beginPath();
+      c.moveTo(x+s*0.3,y+s*0.25); c.lineTo(x+s*0.7,y+s*0.2);
+      c.lineTo(x+s*0.85,y+s*0.5); c.lineTo(x+s*0.7,y+s*0.8);
+      c.lineTo(x+s*0.25,y+s*0.75); c.lineTo(x+s*0.15,y+s*0.45);
+      c.closePath(); c.fill();
+      break;
+    case 'ingot':
+      c.fillStyle = info.color;
+      c.fillRect(x+s*0.12, y+s*0.3, s*0.76, s*0.35);
+      c.fillStyle = 'rgba(0,0,0,0.15)';
+      c.fillRect(x+s*0.12, y+s*0.5, s*0.76, s*0.15);
+      c.fillStyle = 'rgba(255,255,255,0.2)';
+      c.fillRect(x+s*0.15, y+s*0.32, s*0.5, s*0.08);
+      break;
+    case 'gem':
+      c.fillStyle = info.color;
+      c.beginPath();
+      c.moveTo(x+s*0.5, y+s*0.1); c.lineTo(x+s*0.8, y+s*0.35);
+      c.lineTo(x+s*0.7, y+s*0.8); c.lineTo(x+s*0.3, y+s*0.8);
+      c.lineTo(x+s*0.2, y+s*0.35);
+      c.closePath(); c.fill();
+      c.fillStyle = 'rgba(255,255,255,0.3)';
+      c.beginPath();
+      c.moveTo(x+s*0.5, y+s*0.15); c.lineTo(x+s*0.65, y+s*0.35);
+      c.lineTo(x+s*0.5, y+s*0.5); c.lineTo(x+s*0.35, y+s*0.35);
+      c.closePath(); c.fill();
+      break;
+    case 'pickaxe': {
+      // Handle
+      c.fillStyle = '#6B4226';
+      c.save(); c.translate(x+s*0.25, y+s*0.75);
+      c.rotate(-Math.PI/4); c.fillRect(0, -s*0.06, s*0.65, s*0.12);
+      c.restore();
+      // Head
+      c.fillStyle = info.color;
+      c.fillRect(x+s*0.2, y+s*0.1, s*0.6, s*0.16);
+      c.fillRect(x+s*0.2, y+s*0.1, s*0.13, s*0.35);
+      c.fillRect(x+s*0.67, y+s*0.1, s*0.13, s*0.35);
+      break;
+    }
+    case 'sword': {
+      // Handle
+      c.fillStyle = '#6B4226';
+      c.fillRect(x+s*0.43, y+s*0.65, s*0.14, s*0.28);
+      // Guard
+      c.fillStyle = '#888';
+      c.fillRect(x+s*0.28, y+s*0.6, s*0.44, s*0.08);
+      // Blade
+      c.fillStyle = info.color;
+      c.fillRect(x+s*0.42, y+s*0.12, s*0.16, s*0.5);
+      c.beginPath();
+      c.moveTo(x+s*0.42, y+s*0.12); c.lineTo(x+s*0.5, y+s*0.02); c.lineTo(x+s*0.58, y+s*0.12);
+      c.closePath(); c.fill();
+      c.fillStyle = 'rgba(255,255,255,0.25)';
+      c.fillRect(x+s*0.44, y+s*0.14, s*0.06, s*0.44);
+      break;
+    }
+    case 'helmet':
+      c.fillStyle = info.color;
+      c.beginPath(); c.arc(x+s*0.5, y+s*0.55, s*0.35, Math.PI, 0); c.fill();
+      c.fillRect(x+s*0.15, y+s*0.55, s*0.7, s*0.2);
+      c.fillStyle = 'rgba(255,255,255,0.15)';
+      c.beginPath(); c.arc(x+s*0.5, y+s*0.5, s*0.2, Math.PI, 0); c.fill();
+      break;
+    case 'chest':
+      c.fillStyle = info.color;
+      c.fillRect(x+s*0.15, y+s*0.15, s*0.7, s*0.65);
+      c.fillRect(x+s*0.0, y+s*0.15, s*0.2, s*0.5);
+      c.fillRect(x+s*0.8, y+s*0.15, s*0.2, s*0.5);
+      c.fillStyle = 'rgba(0,0,0,0.15)';
+      c.fillRect(x+s*0.35, y+s*0.15, s*0.3, s*0.15);
+      break;
+    case 'legs':
+      c.fillStyle = info.color;
+      c.fillRect(x+s*0.15, y+s*0.1, s*0.7, s*0.3);
+      c.fillRect(x+s*0.15, y+s*0.1, s*0.28, s*0.8);
+      c.fillRect(x+s*0.57, y+s*0.1, s*0.28, s*0.8);
+      break;
+    case 'boots':
+      c.fillStyle = info.color;
+      c.fillRect(x+s*0.08, y+s*0.35, s*0.3, s*0.45);
+      c.fillRect(x+s*0.62, y+s*0.35, s*0.3, s*0.45);
+      c.fillRect(x+s*0.02, y+s*0.7, s*0.4, s*0.2);
+      c.fillRect(x+s*0.58, y+s*0.7, s*0.4, s*0.2);
+      break;
+  }
+}
+
+// ===== DRAWING: PLAYER =====
+function drawPlayer(px, py) {
+  const f = player.facing;
+
+  // Legs
+  if (armorEquip.legs) {
+    ctx.fillStyle = '#3AA5A5';
+    ctx.fillRect(px+3, py+38, 7, 18);
+    ctx.fillRect(px+12, py+38, 7, 18);
+  } else {
+    ctx.fillStyle = '#2E4A8A';
+    ctx.fillRect(px+4, py+38, 6, 18);
+    ctx.fillRect(px+12, py+38, 6, 18);
+  }
+
+  // Boots
+  if (armorEquip.boots) {
+    ctx.fillStyle = '#3AA5A5';
+    ctx.fillRect(px+2, py+52, 9, 5);
+    ctx.fillRect(px+11, py+52, 9, 5);
+  }
+
+  // Body
+  if (armorEquip.chest) {
+    ctx.fillStyle = '#3AA5A5';
+    ctx.fillRect(px+1, py+16, 20, 22);
+    // Shoulder pads
+    ctx.fillRect(px-2, py+16, 5, 10);
+    ctx.fillRect(px+19, py+16, 5, 10);
+  } else {
+    ctx.fillStyle = '#4169E1';
+    ctx.fillRect(px+3, py+18, 16, 20);
+  }
+
+  // Head
+  ctx.fillStyle = '#D2A679';
+  ctx.fillRect(px+4, py+2, 14, 14);
+
+  // Helmet
+  if (armorEquip.helmet) {
+    ctx.fillStyle = '#3AA5A5';
+    ctx.fillRect(px+2, py+0, 18, 8);
+    ctx.fillRect(px+3, py+8, 16, 4);
+    // Visor opening
+    ctx.fillStyle = '#D2A679';
+    ctx.fillRect(px + (f > 0 ? 10 : 5), py+6, 7, 5);
+  }
+
+  // Eyes
+  ctx.fillStyle = '#fff';
+  ctx.fillRect(px+(f>0?10:6), py+7, 4, 4);
+  ctx.fillStyle = '#222';
+  ctx.fillRect(px+(f>0?12:6), py+8, 2, 2);
+
+  // Arms
+  if (!armorEquip.chest) {
+    ctx.fillStyle = '#D2A679';
+    ctx.fillRect(px+(f>0?18:-3), py+18, 5, 14);
+    ctx.fillRect(px+(f>0?-3:18), py+20, 5, 10);
+  } else {
+    ctx.fillStyle = '#D2A679';
+    ctx.fillRect(px+(f>0?21:-4), py+26, 5, 10);
+    ctx.fillRect(px+(f>0?-4:21), py+26, 5, 8);
+  }
+
+  // Held item
+  const slot = hotbar[selectedSlot];
+  if (slot && slot.id > 20) {
+    const hx = px + (f > 0 ? 20 : -8);
+    const hy = py + 20;
+    drawItemIcon(ctx, hx, hy, 14, slot.id);
+  }
+}
+
+// ===== DRAWING: SKY =====
+function drawSky() {
+  if (dimension === 'nether') {
+    // Deep red hellish sky with smoky particles
+    const grad = ctx.createLinearGradient(0, 0, 0, VIEW_H);
+    grad.addColorStop(0, '#3A0606');
+    grad.addColorStop(0.6, '#601010');
+    grad.addColorStop(1, '#1A0303');
+    ctx.fillStyle = grad; ctx.fillRect(0, 0, VIEW_W, VIEW_H);
+    // Floating ash flecks
+    ctx.fillStyle = 'rgba(255, 120, 60, 0.35)';
+    const t = Date.now() / 600;
+    for (let i = 0; i < 18; i++) {
+      const cx = ((i * 73 + t * 30) % VIEW_W);
+      const cy = ((i * 113 + t * 18) % VIEW_H);
+      ctx.fillRect(cx, cy, 2, 2);
+    }
+    return;
+  }
+  const grad = ctx.createLinearGradient(0,0,0,VIEW_H);
+  grad.addColorStop(0,'#1B4F8A'); grad.addColorStop(0.5,'#5B9BD5'); grad.addColorStop(1,'#87CEEB');
+  ctx.fillStyle = grad; ctx.fillRect(0,0,VIEW_W,VIEW_H);
+
+  const sunX = VIEW_W*0.8, sunY = 60;
+  ctx.fillStyle = '#FFE87C'; ctx.beginPath(); ctx.arc(sunX,sunY,30,0,Math.PI*2); ctx.fill();
+  ctx.fillStyle = 'rgba(255,232,124,0.2)'; ctx.beginPath(); ctx.arc(sunX,sunY,50,0,Math.PI*2); ctx.fill();
+
+  ctx.fillStyle = 'rgba(255,255,255,0.7)';
+  const t = Date.now()/8000;
+  for (let i=0;i<5;i++) {
+    const cx=((i*200+t*80+i*37)%(VIEW_W+200))-100, cy=30+i*20;
+    ctx.beginPath(); ctx.ellipse(cx,cy,50+i*5,15,0,0,Math.PI*2); ctx.fill();
+    ctx.beginPath(); ctx.ellipse(cx+30,cy-5,30,12,0,0,Math.PI*2); ctx.fill();
+  }
+}
+
+// ===== DRAWING: HOTBAR =====
+function drawHotbar() {
+  const slotSize = 44, gap = 3;
+  const totalW = 9*slotSize + 8*gap;
+  const sx = (VIEW_W - totalW) / 2, sy = VIEW_H - slotSize - 8;
+
+  for (let i = 0; i < 9; i++) {
+    const x = sx + i * (slotSize + gap), y = sy;
+    ctx.fillStyle = 'rgba(0,0,0,0.7)';
+    ctx.fillRect(x, y, slotSize, slotSize);
+    ctx.strokeStyle = i === selectedSlot ? '#fff' : '#555';
+    ctx.lineWidth = i === selectedSlot ? 3 : 1;
+    ctx.strokeRect(x, y, slotSize, slotSize);
+
+    if (hotbar[i]) {
+      drawItemIcon(ctx, x+6, y+6, slotSize-12, hotbar[i].id);
+      if (hotbar[i].count > 1) {
+        ctx.fillStyle = '#fff'; ctx.font = 'bold 12px Courier New'; ctx.textAlign = 'right';
+        ctx.fillText(hotbar[i].count, x+slotSize-3, y+slotSize-4);
+      }
+    }
+    ctx.fillStyle = '#777'; ctx.font = '10px Courier New'; ctx.textAlign = 'left';
+    ctx.fillText(i+1, x+2, y+10);
+  }
+
+  // Selected item name
+  const sel = hotbar[selectedSlot];
+  if (sel) {
+    ctx.fillStyle = '#fff'; ctx.font = '13px Courier New'; ctx.textAlign = 'center';
+    ctx.fillText(getItemName(sel.id), VIEW_W/2, sy-6);
+  }
+}
+
+// ===== DRAWING: CRAFTING UI =====
+function drawCrafting() {
+  // Dim background
+  ctx.fillStyle = 'rgba(0,0,0,0.6)';
+  ctx.fillRect(0,0,VIEW_W,VIEW_H);
+
+  // Panel
+  ctx.fillStyle = '#2A2A2A';
+  ctx.fillRect(PANEL_X, PANEL_Y, PANEL_W, PANEL_H);
+  ctx.strokeStyle = '#666'; ctx.lineWidth = 2;
+  ctx.strokeRect(PANEL_X, PANEL_Y, PANEL_W, PANEL_H);
+
+  // Title
+  ctx.fillStyle = '#fff'; ctx.font = 'bold 18px Courier New'; ctx.textAlign = 'center';
+  ctx.fillText('CRAFTING', PANEL_X + PANEL_W/2, PANEL_Y + 28);
+
+  // Recipes
+  for (let i = 0; i < recipes.length; i++) {
+    const r = recipes[i];
+    const ry = PANEL_Y + 42 + i * ROW_H;
+    const craftable = canCraft(r);
+
+    // Row background
+    ctx.fillStyle = craftable ? 'rgba(50,80,50,0.6)' : 'rgba(40,40,40,0.6)';
+    ctx.fillRect(PANEL_X + 4, ry, PANEL_W - 8, ROW_H - 2);
+
+    // Result icon
+    drawItemIcon(ctx, PANEL_X + 8, ry + 3, 24, r.output.id);
+
+    // Result name + count
+    ctx.fillStyle = craftable ? '#fff' : '#666';
+    ctx.font = '12px Courier New'; ctx.textAlign = 'left';
+    const countStr = r.output.count > 1 ? ` x${r.output.count}` : '';
+    ctx.fillText(getItemName(r.output.id) + countStr, PANEL_X + 38, ry + 19);
+
+    // Ingredients
+    let ix = PANEL_X + 230;
+    for (const inp of r.inputs) {
+      drawItemIcon(ctx, ix, ry + 3, 20, inp.id);
+      const have = countItem(inp.id);
+      ctx.fillStyle = have >= inp.count ? '#afa' : '#f88';
+      ctx.font = '11px Courier New'; ctx.textAlign = 'left';
+      ctx.fillText(`${have}/${inp.count}`, ix + 22, ry + 18);
+      ix += 72;
+    }
+
+    // Craft button
+    if (craftable) {
+      ctx.fillStyle = '#4A8C2A';
+      ctx.fillRect(PANEL_X + PANEL_W - 70, ry + 3, 58, 24);
+      ctx.fillStyle = '#fff'; ctx.font = 'bold 12px Courier New'; ctx.textAlign = 'center';
+      ctx.fillText('CRAFT', PANEL_X + PANEL_W - 41, ry + 19);
+    } else {
+      ctx.fillStyle = '#444';
+      ctx.fillRect(PANEL_X + PANEL_W - 70, ry + 3, 58, 24);
+      ctx.fillStyle = '#777'; ctx.font = 'bold 12px Courier New'; ctx.textAlign = 'center';
+      ctx.fillText('CRAFT', PANEL_X + PANEL_W - 41, ry + 19);
+    }
+  }
+
+  // Armor status
+  const ax = PANEL_X + 10, ay = PANEL_Y + PANEL_H - 40;
+  ctx.fillStyle = '#aaa'; ctx.font = '11px Courier New'; ctx.textAlign = 'left';
+  ctx.fillText('Armor:', ax, ay + 12);
+  const slots = ['helmet','chest','legs','boots'];
+  const labels = ['H','C','L','B'];
+  for (let i = 0; i < 4; i++) {
+    ctx.fillStyle = armorEquip[slots[i]] ? '#5CE6E6' : '#444';
+    ctx.fillRect(ax + 60 + i * 30, ay, 24, 24);
+    ctx.fillStyle = armorEquip[slots[i]] ? '#fff' : '#666';
+    ctx.font = 'bold 12px Courier New'; ctx.textAlign = 'center';
+    ctx.fillText(labels[i], ax + 72 + i * 30, ay + 16);
+  }
+
+  // Close hint
+  ctx.fillStyle = '#888'; ctx.font = '11px Courier New'; ctx.textAlign = 'center';
+  ctx.fillText('Press C or ESC to close', PANEL_X + PANEL_W/2, PANEL_Y + PANEL_H - 8);
+}
+
+// ===== DRAWING: HUD =====
+function drawHUD() {
+  // Tool info top-left
+  const tool = getCurrentTool();
+  ctx.fillStyle = '#fff'; ctx.font = '13px Courier New'; ctx.textAlign = 'left';
+  if (tool.type === 'pickaxe') {
+    ctx.fillText(`Pickaxe: Tier ${tool.tier} (${tool.speed}x speed)`, 10, 20);
+  } else {
+    ctx.fillText('Hand (1x speed)', 10, 20);
+  }
+
+  // Dimension label
+  ctx.fillStyle = dimension === 'nether' ? '#FF8030' : '#7FBFFF';
+  ctx.font = 'bold 13px Courier New';
+  ctx.fillText(dimension === 'nether' ? '⚒ NETHER' : '☀ OVERWORLD', 10, 38);
+
+  // HP bar
+  ctx.fillStyle = 'rgba(0,0,0,0.5)';
+  ctx.fillRect(10, 46, 104, 12);
+  ctx.fillStyle = '#D8222C';
+  ctx.fillRect(12, 48, 100 * Math.max(0, player.hp) / 20, 8);
+  ctx.fillStyle = '#fff'; ctx.font = '10px Courier New';
+  ctx.fillText(`HP ${player.hp}/20`, 16, 56);
+
+  // Portal/dim message banner
+  if (portalMessageTimer > 0 && portalSpawnMessage) {
+    const alpha = Math.min(1, portalMessageTimer / 30);
+    ctx.fillStyle = `rgba(0,0,0,${0.6 * alpha})`;
+    ctx.fillRect(VIEW_W/2 - 180, 60, 360, 36);
+    ctx.fillStyle = `rgba(220,180,255,${alpha})`;
+    ctx.font = 'bold 14px Courier New';
+    ctx.textAlign = 'center';
+    ctx.fillText(portalSpawnMessage, VIEW_W/2, 82);
+  }
+
+  // Damage vignette
+  if (player.hurtCooldown > 0) {
+    ctx.fillStyle = `rgba(180,20,20,${player.hurtCooldown / 50})`;
+    ctx.fillRect(0, 0, VIEW_W, VIEW_H);
+  }
+
+  // Armor indicator top-right
+  const armorCount = Object.values(armorEquip).filter(v => v).length;
+  if (armorCount > 0) {
+    ctx.fillStyle = '#5CE6E6'; ctx.textAlign = 'right';
+    ctx.fillText(`Armor: ${armorCount}/4`, VIEW_W - 10, 20);
+  }
+
+  // Block tooltip on hover
+  if (!craftingOpen) {
+    const hover = getMouseTile();
+    if (hover.x >= 0 && hover.x < WORLD_W && hover.y >= 0 && hover.y < WORLD_H) {
+      const bt = world[hover.x][hover.y];
+      if (bt !== AIR && inReach(hover.x, hover.y)) {
+        const bi = BLOCK_INFO[bt];
+        ctx.fillStyle = 'rgba(0,0,0,0.6)';
+        ctx.fillRect(mouseX + 12, mouseY - 18, ctx.measureText(bi.name).width + 12, 20);
+        ctx.fillStyle = '#fff'; ctx.font = '12px Courier New'; ctx.textAlign = 'left';
+        ctx.fillText(bi.name, mouseX + 18, mouseY - 3);
+      }
+    }
+  }
+}
+
+// ===== UPDATE =====
+let footstepTimer = 0;
+let prevPlayerX = player.x;
+function update() {
+  if (!craftingOpen) {
+    const speed = 3.5, jumpForce = -9, gravity = 0.45;
+    if (keys['KeyA'] || keys['ArrowLeft']) { player.vx = -speed; player.facing = -1; }
+    else if (keys['KeyD'] || keys['ArrowRight']) { player.vx = speed; player.facing = 1; }
+    else { player.vx *= 0.7; if (Math.abs(player.vx) < 0.1) player.vx = 0; }
+    const jumped = (keys['KeyW'] || keys['ArrowUp'] || keys['Space']) && player.onGround;
+    if (jumped) { player.vy = jumpForce; sfx.footstep(); }
+    player.vy += gravity;
+    if (player.vy > 12) player.vy = 12;
+    collide(player);
+    if (player.x < 0) player.x = 0;
+    if (player.x > (WORLD_W-1)*TILE) player.x = (WORLD_W-1)*TILE;
+
+    // Footstep timer: when walking on the ground, tick a sound every ~22 frames
+    if (player.onGround && Math.abs(player.x - prevPlayerX) > 0.5) {
+      footstepTimer++;
+      if (footstepTimer >= 20) { sfx.footstep(); footstepTimer = 0; }
+    } else {
+      footstepTimer = 0;
+    }
+    prevPlayerX = player.x;
+
+    // Dimension contact + hazards
+    checkPortalContact();
+    if (dimension === 'nether') checkLavaContact();
+    if (player.hurtCooldown > 0) player.hurtCooldown--;
+    if (portalMessageTimer > 0) portalMessageTimer--;
+
+    if (mouseDown && mouseButton === 0) {
+      const tile = getMouseTile();
+      breakBlock(tile.x, tile.y);
+    }
+  }
+
+  // Particles always update
+  for (let i = particles.length-1; i >= 0; i--) {
+    const p = particles[i];
+    p.x += p.vx; p.y += p.vy; p.vy += 0.15; p.life--;
+    if (p.life <= 0) particles.splice(i, 1);
+  }
+
+  const tx = player.x + player.w/2 - VIEW_W/2;
+  const ty = player.y + player.h/2 - VIEW_H/2;
+  camera.x += (tx - camera.x) * 0.1;
+  camera.y += (ty - camera.y) * 0.1;
+  camera.x = Math.max(0, Math.min(camera.x, WORLD_W*TILE - VIEW_W));
+  camera.y = Math.max(0, Math.min(camera.y, WORLD_H*TILE - VIEW_H));
+}
+
+// ===== DRAW =====
+function draw() {
+  drawSky();
+
+  // World — isometric (3D-looking) pass.
+  // Order matters for the depth illusion: draw from far rows to near rows
+  // and within a row from right to left, so the near-front faces overlap
+  // anything drawn behind them.
+  const sx = Math.max(0, Math.floor(camera.x/TILE) - 1);
+  const sy = Math.max(0, Math.floor(camera.y/TILE) - 1);
+  const ex = Math.min(sx + Math.ceil(VIEW_W/TILE)+2, WORLD_W);
+  const ey = Math.min(sy + Math.ceil(VIEW_H/TILE)+2, WORLD_H);
+
+  // A block is "transparent" (doesn't hide top/side faces of its neighbor)
+  // when it lets you see the face behind it: air, water, lava, portal.
+  function isVisualPass(b) {
+    return b === AIR || b === WATER || b === LAVA || b === NETHER_PORTAL;
+  }
+
+  for (let y = sy; y < ey; y++) {
+    for (let x = ex - 1; x >= sx; x--) {
+      const b = world[x][y];
+      if (b === AIR) continue;
+      const px = x*TILE - camera.x, py = y*TILE - camera.y;
+
+      // Right face — only if neighbor to the right is "see-through"
+      const right = (x + 1 < WORLD_W) ? world[x+1][y] : AIR;
+      if (b !== WATER && b !== LAVA && b !== NETHER_PORTAL && isVisualPass(right)) {
+        drawRightFace(ctx, px, py, TILE, b);
+      }
+      // Top face — only if neighbor above is "see-through"
+      const above = (y > 0) ? world[x][y-1] : AIR;
+      if (b !== WATER && b !== LAVA && b !== NETHER_PORTAL && isVisualPass(above)) {
+        drawTopFace(ctx, px, py, TILE, b);
+      }
+
+      // Front face (existing flat sprite)
+      drawBlock(ctx, px, py, TILE, b);
+    }
+  }
+
+  // Break progress
+  if (breakingX >= 0 && breakingY >= 0 && world[breakingX]?.[breakingY] > 0) {
+    const bx = breakingX*TILE-camera.x, by = breakingY*TILE-camera.y;
+    const info = BLOCK_INFO[world[breakingX][breakingY]];
+    const prog = breakProgress / info.hardness;
+    ctx.fillStyle = `rgba(0,0,0,${prog*0.5})`;
+    ctx.fillRect(bx, by, TILE, TILE);
+    ctx.strokeStyle = `rgba(0,0,0,${prog*0.8})`; ctx.lineWidth = 2;
+    for (let i = 0; i < Math.floor(prog*5); i++) {
+      const angle = (i/5)*Math.PI*2+0.3;
+      ctx.beginPath(); ctx.moveTo(bx+TILE/2, by+TILE/2);
+      ctx.lineTo(bx+TILE/2+Math.cos(angle)*TILE*0.5, by+TILE/2+Math.sin(angle)*TILE*0.5); ctx.stroke();
+    }
+  }
+
+  // Hover outline
+  if (!craftingOpen) {
+    const h = getMouseTile();
+    if (h.x >= 0 && h.x < WORLD_W && h.y >= 0 && h.y < WORLD_H && inReach(h.x, h.y)) {
+      ctx.strokeStyle = 'rgba(255,255,255,0.6)'; ctx.lineWidth = 2;
+      ctx.strokeRect(h.x*TILE-camera.x+1, h.y*TILE-camera.y+1, TILE-2, TILE-2);
+    }
+  }
+
+  // Player
+  drawPlayer(player.x - camera.x, player.y - camera.y);
+
+  // Particles
+  for (const p of particles) {
+    ctx.globalAlpha = p.life/30; ctx.fillStyle = p.color;
+    ctx.fillRect(p.x-camera.x-p.size/2, p.y-camera.y-p.size/2, p.size, p.size);
+  }
+  ctx.globalAlpha = 1;
+
+  // UI
+  drawHotbar();
+  drawHUD();
+
+  // Crosshair
+  if (!craftingOpen) {
+    ctx.strokeStyle = 'rgba(255,255,255,0.5)'; ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(mouseX-8,mouseY); ctx.lineTo(mouseX+8,mouseY);
+    ctx.moveTo(mouseX,mouseY-8); ctx.lineTo(mouseX,mouseY+8);
+    ctx.stroke();
+  }
+
+  // Crafting overlay
+  if (craftingOpen) drawCrafting();
+}
+
+// ===== GAME LOOP =====
+function gameLoop() { update(); draw(); requestAnimationFrame(gameLoop); }
+gameLoop();
+</script>
+</body>
+</html>
